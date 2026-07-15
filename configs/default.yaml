@@ -1,0 +1,269 @@
+# =============================================================================
+# Caucasus CDHW — master configuration
+# Interpretable, calibrated, spatially cross-validated prediction of compound
+# heat-drought onset in the Caucasus.
+#
+# This single file controls the domain, dates, variables, target thresholds,
+# cross-validation, models, calibration, UQ and interpretability. No paths or
+# magic numbers should be hard-coded in src/ or notebooks — change them here.
+# =============================================================================
+
+project:
+  name: caucasus-cdhw
+  random_seed: 20260716          # global seed for full reproducibility
+  primary_lead_time: 14          # days; headline horizon (sub-seasonal)
+  lead_times: [7, 14, 28]        # full lead-time sweep
+
+# -----------------------------------------------------------------------------
+# Data acquisition mode.
+#   synthetic : generate a small, physically-structured synthetic dataset so the
+#               entire pipeline runs end-to-end with no CDS account or downloads.
+#               This is the DEFAULT so the repository is runnable out of the box.
+#   cds       : download real ERA5 / ERA5-Land from the Copernicus
+#               Climate Data Store (requires ~/.cdsapirc credentials).
+# Every downstream module reads `data.mode`; switching to "cds" reproduces the
+# manuscript analysis on real reanalysis data without any other code change.
+# -----------------------------------------------------------------------------
+data:
+  mode: synthetic                 # DEFAULT: runnable out of the box (set to "cds" for real Copernicus data)
+  root: data                      # all data lives under here (relative to repo root)
+  raw_dir: data/raw
+  interim_dir: data/interim
+  zarr_dir: data/zarr
+  features_dir: data/features
+  synthetic_dir: data/synthetic
+  # Cap on rows loaded into RAM for model training (notebook 08). null = load all
+  # (fine for synthetic). On the full 0.1° grid (~80M rows) set this to bound memory;
+  # read_features draws a label-stratified subsample preserving the base rate and
+  # year/sub-region structure the CV splitters need.
+  read_max_rows: 4000000
+  # ERA5-Land acquisition source (notebook 01, cds mode only).
+  #   destine : stream hourly ERA5-Land from the DestinE Earth Data Hub ARCO Zarr
+  #             store and aggregate to daily locally. NO CDS queue, no 400-field
+  #             cap — collapses a multi-week run into hours. This is the default.
+  #   cds     : the old derived-era5-land-daily-statistics path (each variable-year
+  #             is an on-demand server-side job that queues for hours). Kept as a
+  #             fallback only.
+  era5_land_source: destine
+  # DestinE ARCO Zarr store + auth. Get a free token at https://earthdatahub.destine.eu
+  # and export it as DESTINE_API_TOKEN (preferred) or put a ~/.netrc entry for
+  # api.earthdatahub.destine.eu. Optionally set destine_token here (NOT recommended —
+  # avoid committing secrets).
+  destine_zarr_url: https://api.earthdatahub.destine.eu/era5/reanalysis-era5-land-no-antartica-v0.zarr
+  # CDS download concurrency for the NON-derived collections (ERA5 pressure/single
+  # levels, statics). These are standard products served from CDS's fast path; we
+  # still submit one-year jobs ASYNCHRONOUSLY so their queue waits overlap.
+  # cds_max_concurrent bounds how many are in flight; cds_poll_seconds is the poll cadence.
+  cds_max_concurrent: 2
+  cds_poll_seconds: 20
+  # Synthetic-mode controls (kept small so notebooks run in minutes).
+  synthetic:
+    grid_resolution_deg: 0.5      # coarser than ERA5-Land 0.1 deg for speed
+    start_year: 2002
+    end_year: 2021
+    seed: 20260716
+
+# -----------------------------------------------------------------------------
+# Study domain (Section 3). N, W, S, E follow the CDS `area` convention.
+# -----------------------------------------------------------------------------
+domain:
+  lat_min: 38.0
+  lat_max: 46.0
+  lon_min: 38.0
+  lon_max: 51.0
+  cds_area: [46.0, 38.0, 38.0, 51.0]   # N, W, S, E
+  land_water_fraction_max: 0.20        # drop cells with > 20% water cover
+  era5_land_resolution_deg: 0.1
+  era5_pressure_resolution_deg: 0.25
+
+# -----------------------------------------------------------------------------
+# Time range and climatological baseline (Section 4.6).
+# -----------------------------------------------------------------------------
+time:
+  start_year: 1991
+  end_year: 2024
+  baseline_start: 1991            # WMO 1991-2020 normal for all percentiles
+  baseline_end: 2020
+  extend_to_1981_if_low_counts: true
+  min_positives_per_fold: 300     # event-count audit gate (Section 6.4)
+
+# -----------------------------------------------------------------------------
+# Variable inventory (Sections 4.1-4.4). `cds_*` blocks are consumed by the
+# downloader; `name` is the short internal name used throughout the codebase.
+# -----------------------------------------------------------------------------
+variables:
+  era5_land:
+    - {name: t2m_max,    cds: 2m_temperature,                  stat: daily_maximum}
+    - {name: t2m_mean,   cds: 2m_temperature,                  stat: daily_mean}
+    - {name: d2m_mean,   cds: 2m_dewpoint_temperature,         stat: daily_mean}
+    - {name: swvl1,      cds: volumetric_soil_water_layer_1,   stat: daily_mean}
+    - {name: swvl2,      cds: volumetric_soil_water_layer_2,   stat: daily_mean}
+    - {name: swvl3,      cds: volumetric_soil_water_layer_3,   stat: daily_mean}
+    # ERA5-Land hourly accumulations reset at 00 UTC, so the daily TOTAL of an
+    # accumulated field is its end-of-day value: daily_maximum for positive
+    # accumulations (precip, PET, radiation) and daily_minimum for the negative
+    # total-evaporation accumulation. (The daily-statistics app offers only
+    # mean/min/max, not an explicit "sum".)
+    - {name: pev,        cds: potential_evaporation,           stat: daily_maximum}
+    - {name: evap,       cds: total_evaporation,               stat: daily_minimum}
+    - {name: tp,         cds: total_precipitation,             stat: daily_maximum}
+    - {name: ssr,        cds: surface_net_solar_radiation,     stat: daily_maximum}
+    - {name: slhf,       cds: surface_latent_heat_flux,        stat: daily_mean}
+    - {name: sshf,       cds: surface_sensible_heat_flux,      stat: daily_mean}
+    - {name: skt_max,    cds: skin_temperature,                stat: daily_maximum}
+    - {name: u10,        cds: 10m_u_component_of_wind,         stat: daily_mean}
+    - {name: v10,        cds: 10m_v_component_of_wind,         stat: daily_mean}
+  era5_pressure:
+    - {name: z500,  cds: geopotential,           level: 500}
+    - {name: t850,  cds: temperature,            level: 850}
+    - {name: q700,  cds: specific_humidity,      level: 700}
+    - {name: q850,  cds: specific_humidity,      level: 850}
+    - {name: u250,  cds: u_component_of_wind,    level: 250}
+    - {name: u850,  cds: u_component_of_wind,    level: 850}
+    - {name: v850,  cds: v_component_of_wind,    level: 850}
+  era5_single:
+    - {name: msl,   cds: mean_sea_level_pressure}
+    - {name: viwve, cds: vertical_integral_of_eastward_water_vapour_flux}
+    - {name: viwvn, cds: vertical_integral_of_northward_water_vapour_flux}
+  static:
+    - {name: orography,     cds: geopotential}     # surface geopotential / g
+    - {name: land_sea_mask, cds: land_sea_mask}
+
+# -----------------------------------------------------------------------------
+# Sub-regions (Section 3) — leave-region-out CV blocks and stratification axis.
+# Physiographic definition (recommended default). The k-means alternative is
+# implemented and toggled by `method`.
+# -----------------------------------------------------------------------------
+subregions:
+  method: physiographic           # physiographic | kmeans
+  kmeans_k: 6
+  names:
+    - greater_caucasus_high
+    - lesser_caucasus_high
+    - kura_aras_lowland
+    - colchis_black_sea
+    - caspian_margin
+    - north_caucasus_steppe
+  # elevation thresholds (m) used by the physiographic rules
+  greater_caucasus_min_elev: 1500
+  lesser_caucasus_min_elev: 1200
+
+# -----------------------------------------------------------------------------
+# Target definition (Section 5).
+# -----------------------------------------------------------------------------
+target:
+  heat_percentile: 90             # T90 hot-day threshold
+  heat_window_days: 15            # centered running window for calendar-day climatology
+  soil_moisture_percentile: 20    # dry-day threshold on swvl2 percentile
+  spei_threshold: -0.8            # dry-day threshold on SPEI-30
+  spei_accumulation_days: 30
+  spell_min_length: 3             # consecutive compound days for a spell
+  dry_component: soil_moisture    # soil_moisture | spei (primary = soil_moisture)
+
+# -----------------------------------------------------------------------------
+# Feature engineering (Section 6).
+# -----------------------------------------------------------------------------
+features:
+  antecedent_windows: [7, 14, 30]
+  anomaly_window_days: 15         # calendar-day climatology window for anomalies
+  seasonality_harmonics: 2
+  # Positional features dropped under the spatial-block splitter (Section 7.3).
+  positional_features: [lat, lon, distance_to_coast, subregion_id]
+
+# -----------------------------------------------------------------------------
+# Cross-validation (Section 7).
+# -----------------------------------------------------------------------------
+cv:
+  n_folds_random: 5
+  n_folds_temporal: 5
+  temporal_embargo_extra_days: 30   # embargo = lead_time + this
+  negative_to_positive_ratio: 5     # subsample negatives for tree training
+  calibration_fraction: 0.2         # held-out calibration slice within each train fold
+  test_sample_cap: 200000           # random test-row cap per fold (unbiased; bounds compute/IO)
+
+# -----------------------------------------------------------------------------
+# Models (Section 8). Search spaces are intentionally small (M4 budget).
+# -----------------------------------------------------------------------------
+models:
+  use_torch_mlp: false              # if true and torch present, use PyTorch/MPS MLP on Apple Silicon
+  max_train_rows: 400000            # cap training rows per fold (after 1:5 negative subsampling)
+  stack_cv_folds: 3                 # internal CV folds for stacking out-of-fold predictions
+  stack_base: [random_forest, xgboost, lightgbm, mlp]  # full base-learner set (design Section 8.3)
+  active: [logistic, random_forest, xgboost, lightgbm, mlp, stack]  # learners to run
+  random_forest:
+    n_estimators: 300
+    max_depth: 16
+    min_samples_leaf: 20
+    n_jobs: -1
+  xgboost:
+    n_estimators: 400
+    max_depth: 6
+    learning_rate: 0.05
+    subsample: 0.8
+    colsample_bytree: 0.8
+  lightgbm:
+    n_estimators: 400
+    num_leaves: 63
+    learning_rate: 0.05
+    subsample: 0.8
+    colsample_bytree: 0.8
+  mlp:
+    hidden_layers: [128, 64]
+    dropout: 0.3
+    epochs: 60
+    batch_size: 2048
+    learning_rate: 0.001
+    max_iter: 200
+  hp_search:
+    enabled: true
+    n_iter: 15                      # randomized-search budget per fold
+    inner_cv_folds: 3
+  # ---------------------------------------------------------------------------
+  # Multi-seed algorithmic-robustness check (Section 11 / Reviewer response).
+  # Re-runs the headline experiment matrix (see `schemes`/`models` below) across
+  # several random seeds so mean ± seed-SD skill can be reported alongside the
+  # block-bootstrap CIs (which cover sampling but NOT initialisation variance).
+  # A single seed leaves the close ensemble-vs-persistence comparison at long
+  # leads unguarded; five seeds is the tightest defensible sample and matches
+  # the reviewer request. Set `enabled: false` for cheap ad-hoc runs.
+  # ---------------------------------------------------------------------------
+  multi_seed:
+    enabled: true
+    seeds: [20260716, 42, 1337, 2718, 8675309]
+    schemes: [random, temporal, spatial, combined]
+    models: [climatology, persistence, stack]
+
+# -----------------------------------------------------------------------------
+# Calibration (Section 9) and uncertainty quantification (Section 10).
+# -----------------------------------------------------------------------------
+calibration:
+  methods: [isotonic, sigmoid]
+  primary: isotonic
+  reliability_n_bins: 10
+
+uq:
+  conformal_alpha: 0.10             # target 90% coverage
+  bootstrap_n: 1000                 # block-bootstrap resamples (full-resolution)
+  bootstrap_block: subregion_year   # block by (subregion, year)
+
+# -----------------------------------------------------------------------------
+# Interpretability (Section 12).
+# -----------------------------------------------------------------------------
+interpret:
+  shap_max_samples: 4000            # subsample for SHAP to bound cost
+  shap_background: 200
+  shap_cluster_k: 4                 # driver-regime clusters
+  interaction_pairs:
+    - [swvl2_pct, t850]
+    - [swvl2_pct, z500_anom]
+    - [q850, z500_anom]
+
+# -----------------------------------------------------------------------------
+# Figure output (300 dpi minimum, manuscript quality).
+# -----------------------------------------------------------------------------
+figures:
+  dpi: 300
+  format: png
+  also_save_pdf: true
+  figures_dir: outputs/figures
+  tables_dir: outputs/tables

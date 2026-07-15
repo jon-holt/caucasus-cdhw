@@ -1,0 +1,20 @@
+# Full environment for the real-data (data.mode == "cds") manuscript pipeline.
+-r requirements.txt
+
+# Copernicus Climate Data Store API + regridding
+cdsapi>=0.7
+xesmf>=0.8
+h5netcdf>=1.2
+
+# Optional accelerated / publication components
+torch>=2.2          # PyTorch MLP on Apple-Silicon MPS (sklearn fallback otherwise)
+cartopy>=0.22       # publication-quality maps (matplotlib fallback otherwise)
+mapie>=0.8          # conformal prediction (built-in fallback otherwise)
+
+# Dev / notebook execution
+pytest>=7.4
+jupyter
+nbconvert
+ipykernel
+jupytext
+ruff

@@ -1,0 +1,39 @@
+cff-version: 1.2.0
+title: >-
+  Interpretable, calibrated, spatially cross-validated prediction of
+  compound heat-drought onset in the Caucasus
+message: >-
+  If you use this software, please cite both the software and the
+  associated manuscript.
+type: software
+authors:
+  - family-names: Holt
+    given-names: Jonathan
+    affiliation: RTI International
+    orcid: "https://orcid.org/0000-0001-6791-7858"
+repository-code: "https://github.com/jon-holt/caucasus-cdhw"
+license: MIT
+version: 1.0.0
+date-released: "2026-07-16"
+keywords:
+  - compound events
+  - heat-drought
+  - machine learning
+  - spatial cross-validation
+  - SHAP
+  - probability calibration
+  - ERA5-Land
+  - Caucasus
+references:
+  - type: article
+    title: >-
+      Identification of compound drought and heatwave events on a daily
+      scale and across four seasons
+    authors:
+      - family-names: Shan
+      - family-names: Verhoest
+      - family-names: De Baets
+    journal: Hydrology and Earth System Sciences
+    volume: 28
+    year: 2024
+    doi: 10.5194/hess-28-2065-2024

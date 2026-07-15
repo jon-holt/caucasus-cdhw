@@ -1,0 +1,46 @@
+# Conda environment for the Caucasus CDHW study.
+# Create with:   conda env create -f environment.yml
+#        then:    conda activate caucasus-cdhw
+#        then:    pip install -e .
+#
+# xesmf/cartopy/cdsapi are installed from conda-forge because their compiled
+# geospatial dependencies (ESMF, GEOS, PROJ) are painful via pip.
+name: caucasus-cdhw
+channels:
+  - conda-forge
+dependencies:
+  - python=3.12
+  - pip
+  # scientific core
+  - numpy>=1.24
+  - pandas>=2.0
+  - scipy>=1.10
+  - scikit-learn>=1.3
+  - xarray>=2023.1
+  - zarr>=2.14,<3
+  - netcdf4>=1.6
+  - dask>=2023.1
+  - pyarrow>=12.0
+  # modelling
+  - xgboost>=2.0
+  - lightgbm>=4.0
+  - shap>=0.44
+  - pytorch>=2.2            # MPS backend available on Apple Silicon builds
+  # geospatial / data acquisition
+  - cdsapi>=0.7
+  - xesmf>=0.8
+  - cartopy>=0.22
+  - h5netcdf>=1.2
+  # plotting / notebooks / dev
+  - matplotlib>=3.7
+  - seaborn>=0.12
+  - pyyaml>=6.0
+  - tqdm>=4.65
+  - jupyter
+  - nbconvert
+  - ipykernel
+  - jupytext
+  - pytest>=7.4
+  - ruff
+  - pip:
+      - mapie>=0.8

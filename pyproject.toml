@@ -1,0 +1,67 @@
+[build-system]
+requires = ["setuptools>=64", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "caucasus-cdhw"
+version = "1.0.0"
+description = "Interpretable, calibrated, spatially cross-validated prediction of compound heat-drought onset in the Caucasus."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+authors = [{ name = "Caucasus CDHW study authors" }]
+keywords = [
+    "compound events", "heat-drought", "machine learning", "SHAP",
+    "spatial cross-validation", "calibration", "ERA5-Land", "Caucasus",
+]
+
+dependencies = [
+    "numpy>=1.24",
+    "pandas>=2.0",
+    "scipy>=1.10",
+    "scikit-learn>=1.3",
+    "xarray>=2023.1",
+    "zarr>=2.14,<3",
+    "netCDF4>=1.6",
+    "dask>=2023.1",
+    "pyarrow>=12.0",
+    "xgboost>=2.0",
+    "lightgbm>=4.0",
+    "shap>=0.44",
+    "matplotlib>=3.7",
+    "seaborn>=0.12",
+    "pyyaml>=6.0",
+    "tqdm>=4.65",
+]
+
+[project.optional-dependencies]
+# Real-data acquisition + regridding (CDS for ERA5 pressure/single levels; DestinE
+# ARCO Zarr for ERA5-Land needs aiohttp for fsspec's HTTPS backend).
+data = ["cdsapi>=0.7", "xesmf>=0.8", "h5netcdf>=1.2", "aiohttp>=3.9"]
+# Deep-learning MLP on Apple-Silicon MPS (optional; sklearn MLP fallback exists).
+torch = ["torch>=2.2"]
+# Publication-quality maps (optional; matplotlib fallback exists).
+maps = ["cartopy>=0.22"]
+# Conformal prediction via MAPIE (optional; built-in Mondrian conformal fallback).
+conformal = ["mapie>=0.8"]
+dev = ["pytest>=7.4", "jupyter", "nbconvert", "ipykernel", "jupytext", "ruff"]
+all = [
+    "caucasus-cdhw[data,torch,maps,conformal,dev]",
+]
+
+[project.scripts]
+ccdhw-pipeline = "caucasus_cdhw.pipeline:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+caucasus_cdhw = ["py.typed"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
