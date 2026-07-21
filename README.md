@@ -7,9 +7,9 @@ physically-validated SHAP attributions.**
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/)
 
-This repository contains the complete, reproducible analysis code for the manuscript
-*“Interpretable, Calibrated, Spatially Cross-Validated Prediction of Compound Heat–Drought
-Onset in the Caucasus”* (target journal: *Theoretical and Applied Climatology*). It
+This repository contains the complete, reproducible analysis code for the accompanying
+manuscript on interpretable, calibrated, spatially cross-validated prediction of compound
+heat–drought (CDHW) onset across the Caucasus. It
 implements every step of the study design: data acquisition, target construction, a
 leakage firewall, feature engineering, three-way cross-validation, a calibrated model
 ensemble, uncertainty quantification, and a physically-validated SHAP interpretability
