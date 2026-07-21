@@ -19,8 +19,11 @@ project:
 #   synthetic : generate a small, physically-structured synthetic dataset so the
 #               entire pipeline runs end-to-end with no CDS account or downloads.
 #               This is the DEFAULT so the repository is runnable out of the box.
-#   cds       : download real ERA5 / ERA5-Land from the Copernicus
-#               Climate Data Store (requires ~/.cdsapirc credentials).
+#   cds       : real reanalysis. ERA5-Land is streamed from the DestinE Earth
+#               Data Hub ARCO Zarr store by default (see era5_land_source below,
+#               needs a DESTINE_API_TOKEN); ERA5 pressure/single levels and
+#               statics are downloaded from the Copernicus Climate Data Store
+#               (requires ~/.cdsapirc credentials).
 # Every downstream module reads `data.mode`; switching to "cds" reproduces the
 # manuscript analysis on real reanalysis data without any other code change.
 # -----------------------------------------------------------------------------

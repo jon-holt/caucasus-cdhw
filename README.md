@@ -103,14 +103,23 @@ sanity/diagnostic panels) and the manuscript tables (T1–T3, S1–S3 plus suppo
 
 ### Reproducing the manuscript on real data (CDS mode)
 
+Real-data mode uses two sources. ERA5-Land is **streamed** from the DestinE Earth Data
+Hub ARCO Zarr store (no CDS queue); ERA5 pressure/single levels and statics are
+**downloaded** from the Copernicus Climate Data Store.
+
 1. Create a free [Copernicus Climate Data Store](https://cds.climate.copernicus.eu) account
-   and put your key in `~/.cdsapirc`.
-2. `pip install -e ".[data]"` (adds `cdsapi`, `xesmf`).
-3. Set `data.mode: cds` in `configs/default.yaml`.
-4. Run the notebooks in order. Notebook `01` downloads ERA5-Land daily statistics, ERA5
-   pressure/single levels and statics; notebook `02` builds the Zarr stores,
-   regrids the synoptic fields to the 0.1° grid, applies the land mask and writes the
-   sub-region raster. Everything downstream is identical to synthetic mode.
+   and put your key in `~/.cdsapirc`. Create a free [DestinE Earth Data Hub](https://earthdatahub.destine.eu)
+   account and export its token as `DESTINE_API_TOKEN` (or add a `~/.netrc` entry for
+   `api.earthdatahub.destine.eu`).
+2. `pip install -e ".[data]"` (adds `cdsapi`, `xesmf`, `h5netcdf`, and `aiohttp` — the
+   last is fsspec's HTTPS backend for the DestinE store).
+3. Set `data.mode: cds` in `configs/default.yaml`. ERA5-Land defaults to the DestinE
+   source (`data.era5_land_source: destine`); set it to `cds` to fall back to the slower
+   `derived-era5-land-daily-statistics` queue.
+4. Run the notebooks in order. Notebook `01` streams ERA5-Land from DestinE and downloads
+   the ERA5 pressure/single levels and statics from CDS; notebook `02` builds the Zarr
+   stores, regrids the synoptic fields to the 0.1° grid, applies the land mask and writes
+   the sub-region raster. Everything downstream is identical to synthetic mode.
 
 Expected real-data footprint: ERA5-Land daily statistics ≈ 8–15 GB, regridded synoptic
 ≈ 3–8 GB — well under the 100 GB envelope.
@@ -135,7 +144,7 @@ consumes, so the chain is fully resumable.
 | # | Notebook | Purpose |
 |---|----------|---------|
 | 00 | `00_environment_and_config.ipynb` | Verify the environment, print resolved config, list available/optional dependencies. |
-| 01 | `01_data_acquisition.ipynb` | Download ERA5/ERA5-Land (CDS mode) **or** generate the synthetic dataset. |
+| 01 | `01_data_acquisition.ipynb` | Stream ERA5-Land from DestinE + download ERA5 from CDS (CDS mode) **or** generate the synthetic dataset. |
 | 02 | `02_zarr_regrid_mask_subregions.ipynb` | NetCDF→Zarr, regrid synoptic to 0.1°, land mask, sub-region raster (Fig. 1). |
 | 03 | `03_target_construction.ipynb` | Calendar-day percentiles, VPD, SPEI-30, compound logic, onset, lead-time labels (Fig. 2). |
 | 04 | `04_leakage_firewall_audit.ipynb` | Run the leakage-firewall checks on the assembled feature matrix; document the firewall. |
@@ -216,8 +225,10 @@ caucasus-cdhw/
 ## Data & code availability statements (for the manuscript)
 
 - **Data.** ERA5 and ERA5-Land are freely available from the Copernicus Climate Data Store
-  (https://cds.climate.copernicus.eu). No data are redistributed here; notebook `01`
-  reproduces the exact requests.
+  (https://cds.climate.copernicus.eu); the analysis streams ERA5-Land from the equivalent
+  DestinE Earth Data Hub ARCO Zarr store (https://earthdatahub.destine.eu) to avoid the
+  derived-statistics queue. No data are redistributed here; notebook `01` reproduces the
+  exact requests.
 - **Code.** This repository is released under the MIT License and archived on Zenodo with a
   versioned DOI (see `CITATION.cff`). The synthetic-mode path lets reviewers reproduce the
   full analysis workflow without a CDS account.

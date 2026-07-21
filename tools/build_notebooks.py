@@ -120,9 +120,10 @@ def nb01():
 # 01 · Data acquisition
 
 In **synthetic mode** this builds a small, physically-structured dataset locally
-(no downloads). In **CDS mode** it issues the idempotent Copernicus requests for
-ERA5-Land daily statistics, ERA5 pressure/single levels and statics
-(Section 4). Either way the canonical chunked **Zarr** analysis store is written.
+(no downloads). In **CDS mode** it streams hourly ERA5-Land from the DestinE ARCO
+Zarr store (aggregating to daily locally) and issues the idempotent Copernicus
+requests for ERA5 pressure/single levels and statics (Section 4). Either way the
+canonical chunked **Zarr** analysis store is written.
         """),
         setup_cell(),
         code("""

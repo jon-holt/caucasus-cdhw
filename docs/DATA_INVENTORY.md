@@ -6,7 +6,11 @@ units and grid, so no code changes between modes.
 
 ## ERA5-Land surface (native 0.1°, ~9 km, land only)
 
-CDS dataset: `derived-era5-land-daily-statistics` (daily statistics application).
+Source (default): hourly ERA5-Land streamed from the DestinE Earth Data Hub ARCO
+Zarr store (`reanalysis-era5-land-no-antartica-v0.zarr`) and aggregated to the
+daily statistic locally. The CDS `derived-era5-land-daily-statistics` application
+is kept as a fallback (`era5_land_source: cds`). Variable names below are the CDS
+long names; the DestinE store keys them by the equivalent ECMWF short names.
 
 | Internal name | CDS variable | Daily statistic | Units | Role |
 |---|---|---|---|---|
