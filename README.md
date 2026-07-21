@@ -229,16 +229,16 @@ caucasus-cdhw/
   DestinE Earth Data Hub ARCO Zarr store (https://earthdatahub.destine.eu) to avoid the
   derived-statistics queue. No data are redistributed here; notebook `01` reproduces the
   exact requests.
-- **Code.** This repository is released under the MIT License and archived on Zenodo with a
-  versioned DOI (see `CITATION.cff`). The synthetic-mode path lets reviewers reproduce the
-  full analysis workflow without a CDS account.
+- **Code.** This repository is released under the MIT License (see `CITATION.cff`). The
+  synthetic-mode path lets reviewers reproduce the full analysis workflow without a CDS
+  account.
 
 ---
 
 ## Citation
 
-See [`CITATION.cff`](CITATION.cff). Please cite both the software (Zenodo DOI) and the
-manuscript once published.
+See [`CITATION.cff`](CITATION.cff). Please cite both the software and the manuscript once
+published.
 
 ## License
 
