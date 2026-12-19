@@ -38,8 +38,8 @@ def skill_vs_scheme(boot_table: pd.DataFrame, model: str = "stack", metric: str 
     ax.set_xticks(x + width * (len(schemes) - 1) / 2)
     ax.set_xticklabels([f"{L} d" for L in leads])
     ax.set_xlabel("Lead time")
-    ax.set_ylabel(metric.upper().replace("_", " "))
-    ax.set_title(f"Skill vs cross-validation scheme — {model} (95% block-bootstrap CI)")
+    ax.set_ylabel("Brier skill score (BSS)" if metric == "bss" else metric.upper().replace("_", " "))
+    ax.set_title("Brier skill score by cross-validation scheme (95% block-bootstrap CI)")
     ax.legend(title="CV scheme", ncol=2, fontsize=8)
     fig.tight_layout()
     return fig
@@ -65,7 +65,7 @@ def persistence_vs_stack(boot_table: pd.DataFrame, stack_model: str = "stack",
                              sharey=True, squeeze=False)
     x = np.arange(len(leads))
     width = 0.8 / len(series)
-    for ax, scheme in zip(axes[0], schemes):
+    for k, (ax, scheme) in enumerate(zip(axes[0], schemes)):
         sc = boot_table[boot_table["scheme"] == scheme]
         for j, (mdl, color) in enumerate(series):
             sub = sc[sc["model"] == mdl].set_index("lead").reindex(leads)
@@ -73,17 +73,16 @@ def persistence_vs_stack(boot_table: pd.DataFrame, stack_model: str = "stack",
             lo = sub.get(f"{metric}_lo", pd.Series(vals, index=sub.index)).to_numpy()
             hi = sub.get(f"{metric}_hi", pd.Series(vals, index=sub.index)).to_numpy()
             err = np.abs(np.vstack([vals - lo, hi - vals]))
-            label = "stack" if mdl == stack_model else mdl
+            label = "stacking ensemble" if mdl == stack_model else mdl
             ax.bar(x + j * width, vals, width=width, color=color, label=label,
                    yerr=err, capsize=2, edgecolor="white", linewidth=0.5)
         ax.axhline(0, color="0.3", linewidth=0.8)
         ax.set_xticks(x + width * (len(series) - 1) / 2)
         ax.set_xticklabels([f"{L} d" for L in leads])
-        ax.set_title(SCHEME_LABELS.get(scheme, scheme), fontsize=9)
+        ax.set_title(f"({'abcdefgh'[k]}) Scheme {SCHEME_LABELS.get(scheme, scheme)}", fontsize=9)
         ax.set_xlabel("Lead time")
     axes[0][0].set_ylabel(metric.upper().replace("_", " "))
-    axes[0][0].legend(fontsize=8, title="model (0 = climatology)")
-    fig.suptitle("Ensemble vs persistence baseline (95% block-bootstrap CI)", y=1.02)
+    axes[0][0].legend(fontsize=8, title="forecast (0 = climatology)")
     fig.tight_layout()
     return fig
 

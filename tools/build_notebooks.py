@@ -1,4 +1,4 @@
-"""Generate the sequential analysis notebooks (notebooks/00 … 16).
+"""Generate the sequential analysis notebooks (notebooks/00 … 17).
 
 The notebooks are the primary, figure-producing interface to the analysis. They
 are generated from this single specification so they stay consistent and are easy
@@ -196,8 +196,9 @@ def nb02():
 
 The synoptic fields are regridded to the 0.1° ERA5-Land grid (Section 4.7; a
 no-op in synthetic mode), the land mask is applied and the six physiographic
-sub-regions are assigned. **Figure 1** maps the orography, sub-regions, land mask
-and the compound-onset climatology.
+sub-regions are assigned. **Figure 1** maps the orography, sub-regions, mean annual
+precipitation, mean summer maximum temperature, distance to coast and the
+compound-onset climatology.
         """),
         setup_cell(),
         code("""
@@ -223,18 +224,51 @@ onset_freq = (onset_da.sum("time") / years).where(land)
 print("Mean onset frequency (events/yr):", float(onset_freq.mean()))
 """),
         code("""
-# Figure 1: four-panel study-region overview.
-fig, axes = plt.subplots(2, 2, figsize=(11, 9))
+# Figure 1: six-panel study-region overview (orography, sub-regions, the two
+# climatological gradients the text refers to, distance to coast, onset climatology).
+from matplotlib.colors import ListedColormap
+base = slice(str(cfg.time.baseline_start), str(cfg.time.baseline_end))
+# Mean annual precipitation over the baseline (ERA5-Land daily totals in m -> mm/yr).
+precip_ann = (ds.tp.sel(time=base).mean("time") * 365.25 * 1000.0).where(land).compute()
+# Mean summer (JJA) daily-maximum 2 m temperature over the baseline (K -> degC).
+tx = ds.t2m_max.sel(time=base)
+tmax_jja = (tx.sel(time=tx.time.dt.month.isin([6, 7, 8])).mean("time") - 273.15).where(land).compute()
+print("precip mm/yr: min %.0f mean %.0f max %.0f" % (float(precip_ann.min()), float(precip_ann.mean()), float(precip_ann.max())))
+print("JJA Tmax degC: min %.1f mean %.1f max %.1f" % (float(tmax_jja.min()), float(tmax_jja.mean()), float(tmax_jja.max())))
+
+names = list(cfg.subregions.names)
+# Sub-region means of the two climatological fields (quoted in Section 2.1).
+_sid = ds.subregion_id.where(land)
+clim = pd.DataFrame({n: {"precip_mm_yr": float(precip_ann.where(_sid == i).mean()),
+                         "jja_tmax_degC": float(tmax_jja.where(_sid == i).mean()),
+                         "elevation_m": float(ds.orography.where(_sid == i).mean()),
+                         "onsets_per_yr": float(onset_freq.where(_sid == i).mean())}
+                     for i, n in enumerate(names)}).T
+clim.to_csv(cfg.output_path("tables") / "subregion_climatology.csv")
+print(clim.round(1).to_string())
+print("land area with precip < 400 mm/yr: %.2f | > 1500 mm/yr: %.2f" % (
+    float((precip_ann < 400).sum() / land.sum()), float((precip_ann > 1500).sum() / land.sum())))
+short = {"greater_caucasus_high": "Greater Caucasus", "lesser_caucasus_high": "Lesser Caucasus",
+         "kura_aras_lowland": "Kura-Aras lowland", "colchis_black_sea": "Colchis",
+         "caspian_margin": "Caspian margin", "north_caucasus_steppe": "N. Caucasus steppe"}
+sub_cmap = ListedColormap([SUBREGION_COLORS[n] for n in names])
+
+fig, axes = plt.subplots(3, 2, figsize=(11, 13))
 plot_map(ds.orography.where(land), fig, ax=axes[0,0], cmap="terrain",
          title="(a) Orography", cbar_label="elevation (m)")
 sub = ds.subregion_id.where(land)
-plot_map(sub, fig, ax=axes[0,1], cmap="tab10", vmin=-0.5, vmax=5.5,
-         title="(b) Physiographic sub-regions", cbar_label="sub-region id")
-plot_map(ds.distance_to_coast.where(land), fig, ax=axes[1,0], cmap="cividis",
-         title="(c) Distance to coast", cbar_label="km")
-plot_map(onset_freq, fig, ax=axes[1,1], cmap="hot_r",
-         title="(d) CDHW onset climatology", cbar_label="onsets yr⁻¹")
-fig.suptitle("Figure 1 · Caucasus CDHW study region", fontsize=13, y=0.995)
+plot_map(sub, fig, ax=axes[0,1], cmap=sub_cmap, vmin=-0.5, vmax=len(names)-0.5,
+         title="(b) Physiographic sub-regions", cbar_label="")
+cax = fig.axes[-1]
+cax.set_yticks(range(len(names))); cax.set_yticklabels([short.get(n, n) for n in names], fontsize=8)
+plot_map(precip_ann, fig, ax=axes[1,0], cmap="YlGnBu",
+         title="(c) Mean annual precipitation", cbar_label="mm yr⁻¹")
+plot_map(tmax_jja, fig, ax=axes[1,1], cmap="YlOrRd",
+         title="(d) Mean JJA daily maximum temperature", cbar_label="°C")
+plot_map(ds.distance_to_coast.where(land), fig, ax=axes[2,0], cmap="cividis",
+         title="(e) Distance to coast", cbar_label="km")
+plot_map(onset_freq, fig, ax=axes[2,1], cmap="hot_r",
+         title="(f) Compound dry-hot onset frequency", cbar_label="onsets yr⁻¹")
 fig.tight_layout()
 save_figure(fig, "fig01_study_region", cfg); print("saved Figure 1")
 """),
@@ -282,7 +316,7 @@ for L in cfg.project.lead_times:
 # Pick an active lowland cell to illustrate the target logic.
 land = ds.land_mask
 low = (ds.orography < 600) & land
-comp_sum = comps["compound_day"].where(low).sum("time")
+comp_sum = comps["compound_day"].where(low).sum("time").compute()  # eager: boolean indexing below needs concrete values
 cell = comp_sum.where(comp_sum == comp_sum.max(), drop=True)
 jlat = float(cell.lat.values.ravel()[0]); jlon = float(cell.lon.values.ravel()[0])
 sel = dict(lat=jlat, lon=jlon)
@@ -309,7 +343,7 @@ axes[2].fill_between(time, 0, comp, step="mid", color="#C44E52", alpha=0.6, labe
 axes[2].plot(time[ons.values==1], np.ones((ons.values==1).sum()), "v", color="k", label="onset")
 axes[2].set_ylim(-0.1,1.3); axes[2].set_yticks([0,1]); axes[2].legend(loc="upper right")
 axes[2].set_title("(c) Compound days & onset"); axes[2].set_xlabel("Date")
-fig.suptitle(f"Figure 2 · Target definition (cell {round(jlat,1)}N {round(jlon,1)}E, {yr})")
+fig.suptitle(f"Target definition (cell {round(jlat,1)}°N {round(jlon,1)}°E, {yr})")
 fig.tight_layout(); save_figure(fig, "fig02_target_schematic", cfg); print("saved Figure 2")
 """),
         code("""
@@ -541,13 +575,13 @@ regions = list(cfg.subregions.names)
 
 # (A) random
 ax = axes[0,0]
-ax.set_title("(A) Random k-fold — leaks space & time")
+ax.set_title("(a) Scheme A: random k-fold (leaks space and time)")
 rng = np.random.default_rng(0)
 grid = rng.integers(0, cfg.cv.n_folds_random, size=(len(regions), len(years)))
 ax.imshow(grid, cmap="tab10", aspect="auto")
 
 # (B) temporal
-ax = axes[0,1]; ax.set_title("(B) Temporal block + embargo")
+ax = axes[0,1]; ax.set_title("(b) Scheme B: temporal block + embargo")
 tb = np.zeros((len(regions), len(years)))
 folds = splitters.temporal_blocked(df, cfg, lead=L)
 for k,f in enumerate(folds):
@@ -557,12 +591,12 @@ for k,f in enumerate(folds):
 ax.imshow(tb, cmap="Oranges", aspect="auto")
 
 # (C) spatial
-ax = axes[1,0]; ax.set_title("(C) Spatial leave-region-out")
+ax = axes[1,0]; ax.set_title("(c) Scheme C: spatial leave-region-out")
 sb = np.tile(np.arange(len(regions))[:,None], (1, len(years)))
 ax.imshow(sb, cmap="tab10", aspect="auto")
 
 # (D) combined
-ax = axes[1,1]; ax.set_title("(D) Combined spatiotemporal")
+ax = axes[1,1]; ax.set_title("(d) Scheme D: combined spatiotemporal")
 cb = np.zeros((len(regions), len(years)))
 folds = splitters.combined_blocked(df, cfg, lead=L)
 test_years = set(df.iloc[folds[0].test_idx].year.unique()) if folds else set()
@@ -574,7 +608,6 @@ ax.imshow(cb, cmap="Greens", aspect="auto")
 for ax in axes.ravel():
     ax.set_yticks(range(len(regions))); ax.set_yticklabels(regions, fontsize=7)
     ax.set_xlabel("year index")
-fig.suptitle("Figure 3 · Cross-validation schemes", y=0.995, fontsize=13)
 fig.tight_layout(); save_figure(fig, "fig03_cv_schematic", cfg); print("saved Figure 3")
 """),
         md("Splitters ready. Proceed to **08 · Model training**."),
@@ -993,7 +1026,7 @@ imp.head(15)
 top = imp.head(18).iloc[::-1]
 fig, ax = plt.subplots(figsize=(7,6))
 ax.barh(top.feature, top.mean_abs_shap, color="#4C72B0")
-ax.set_xlabel("mean |SHAP|"); ax.set_title("Figure 7 · Global feature importance (headline model)")
+ax.set_xlabel("mean |SHAP|"); ax.set_title("Global feature importance (gradient-boosting model)")
 fig.tight_layout(); save_figure(fig, "fig07_shap_global_bar", cfg); print("saved")
 """),
         code("""
@@ -1045,16 +1078,36 @@ per_cell = per_cell_shap(sv, feat_cols, sample[["cell_id","lat","lon"]])
 print("per-cell SHAP table:", per_cell.shape)
 """),
         code("""
-# Figure 8: spatial SHAP main-effect maps for four key predictors.
+# Spatial SHAP main-effect maps for four key predictors. The SHAP sample covers a
+# subset of grid cells, so a native 0.1° raster is a sparse speckle that is hard to
+# read in print; the per-cell means are therefore averaged onto 0.5° blocks for display.
 key = [f for f in ["swvl2_pct","z500_anom","t850","vpd"] if f in feat_cols]
+pretty = {"swvl2_pct": "layer-2 soil-moisture percentile", "z500_anom": "500 hPa height anomaly",
+          "t850": "850 hPa temperature", "vpd": "vapour-pressure deficit"}
+BLOCK = 0.5
 fig, axes = plt.subplots(2, 2, figsize=(11, 9))
-for ax, feat in zip(axes.ravel(), key):
-    grid = spatial_shap_grid(per_cell, feat)
+for i, (ax, feat) in enumerate(zip(axes.ravel(), key)):
+    grid = spatial_shap_grid(per_cell, feat, block_deg=BLOCK)
     vmax = float(np.nanmax(np.abs(grid)));
     plot_map(grid, fig, ax=ax, cmap="RdBu_r", vmin=-vmax, vmax=vmax,
-             title=f"mean SHAP · {feat}", cbar_label="SHAP")
-fig.suptitle("Figure 8 · Spatial SHAP main-effect maps", y=0.995, fontsize=13)
+             title=f"({'abcd'[i]}) {pretty.get(feat, feat)}", cbar_label="mean SHAP")
+    print(feat, "cells per occupied block (median):",
+          float(np.nanmedian(spatial_shap_grid(per_cell.assign(_n=1.0), "_n", block_deg=BLOCK, agg="sum"))))
 fig.tight_layout(); save_figure(fig, "fig08_shap_spatial_maps", cfg); print("saved Figure 8")
+"""),
+        code("""
+# Sub-region summary of the same four attributions (quoted in Section 4.8): mean
+# signed SHAP and mean |SHAP| over the sampled cell-days of each sub-region.
+order = list(cfg.subregions.names)
+sv_df = pd.DataFrame(sv, columns=feat_cols)[key]
+grp = sample["subregion"].to_numpy()
+by_sub = (sv_df.abs().groupby(grp).mean().add_suffix("_meanabs")
+          .join(sv_df.groupby(grp).mean().add_suffix("_mean"))
+          .join(pd.Series(grp).value_counts().rename("n_rows"))
+          .join(sample.groupby("subregion").elevation.mean().rename("mean_elevation_m"))
+          .reindex(order))
+by_sub.to_csv(cfg.output_path("tables") / "shap_by_subregion.csv")
+by_sub.round(3)
 """),
         code("""
 # Driver-regime clustering on per-cell SHAP profiles.
@@ -1066,8 +1119,22 @@ sc = ax.scatter(regimes.lon, regimes.lat, c=regimes.regime, cmap="tab10", s=22)
 ax.set_xlabel("Longitude"); ax.set_ylabel("Latitude"); ax.set_title("SHAP driver regimes")
 fig.colorbar(sc, ax=ax, label="regime"); fig.tight_layout()
 save_figure(fig, "fig08b_driver_regimes", cfg)
-print("dominant feature per regime:")
-regimes.groupby("regime").dominant_feature.agg(lambda s: s.value_counts().index[0])
+# Regime summary (Table S12): size, location, elevation and the two most frequent
+# per-cell dominant features. NOTE: with the SHAP sample spread over thousands of
+# cells, most cells contribute one or two sampled days to their mean profile.
+elev = sample.groupby("cell_id").elevation.first().reindex(regimes.cell_id).to_numpy()
+rg = regimes.assign(elevation=elev)
+def _top2(s):
+    vc = s.value_counts()
+    return "; ".join(f"{k} ({v})" for k, v in vc.head(2).items())
+regime_summary = rg.groupby("regime").agg(
+    n_cells=("cell_id", "size"), mean_elevation_m=("elevation", "mean"),
+    mean_lat=("lat", "mean"), mean_lon=("lon", "mean"),
+    top_dominant_features=("dominant_feature", _top2)).reset_index()
+regime_summary.to_csv(cfg.output_path("tables") / "driver_regime_summary.csv", index=False)
+print("sampled days per cell: mean %.2f, median %.0f" % (len(sample) / sample.cell_id.nunique(),
+      float(sample.groupby("cell_id").size().median())))
+print(regime_summary.round(1).to_string(index=False))
 """),
         md("Spatial SHAP done. Proceed to **14 · SHAP interaction maps**."),
     ]
@@ -1109,15 +1176,35 @@ for a,b in cfg.interpret.interaction_pairs:
         pairs.append((a,b))
 print("interaction pairs:", pairs)
 meta = sub[["cell_id","lat","lon","season"]].reset_index(drop=True)
+# As in notebook 13, per-cell means are averaged onto 0.5° blocks so the maps are
+# legible (the interaction subsample covers only a fraction of the grid cells).
+pretty = {"swvl2_pct": "soil-moisture percentile", "z500_anom": "500 hPa height anomaly",
+          "t850": "850 hPa temperature", "q850": "850 hPa specific humidity"}
+BLOCK = 0.5
 fig, axes = plt.subplots(1, len(pairs), figsize=(5.5*len(pairs), 4.6), squeeze=False)
-for ax,(a,b) in zip(axes[0], pairs):
+for i, (ax,(a,b)) in enumerate(zip(axes[0], pairs)):
     perc = interaction_per_cell(iv, feat_cols, meta, a, b)
-    grid = spatial_shap_grid(perc.rename(columns={"interaction":a+"_x_"+b}), a+"_x_"+b)
+    grid = spatial_shap_grid(perc.rename(columns={"interaction":a+"_x_"+b}), a+"_x_"+b, block_deg=BLOCK)
     vmax=float(np.nanmax(np.abs(grid)))
     plot_map(grid, fig, ax=ax, cmap="PuOr_r", vmin=-vmax, vmax=vmax,
-             title=f"{a} × {b}", cbar_label="interaction SHAP")
-fig.suptitle("Figure 9 · Spatial SHAP interaction maps", y=1.0, fontsize=13)
+             title=f"({'abcdef'[i]}) {pretty.get(a,a)} ×\\n{pretty.get(b,b)}", cbar_label="interaction SHAP")
+    print(a, "x", b, "| max |block-mean interaction| = %.4f" % vmax)
 fig.tight_layout(); save_figure(fig, "fig09_shap_interaction_maps", cfg); print("saved Figure 9")
+"""),
+        code("""
+# Sub-region summary of the interaction strength (quoted in Section 4.9): mean
+# |interaction SHAP| (full pairwise effect, 2 x off-diagonal) per sub-region, with the
+# mean |SHAP| main effect of the first feature of each pair for scale.
+order = list(cfg.subregions.names)
+grp = sub["subregion"].to_numpy()
+cols = {}
+for a, b in pairs:
+    cols[f"{a}_x_{b}_meanabs"] = np.abs(2.0 * iv[:, feat_cols.index(a), feat_cols.index(b)])
+    cols[f"{a}_main_meanabs"] = np.abs(sv[:, feat_cols.index(a)])
+int_by_sub = pd.DataFrame(cols).groupby(grp).mean().join(pd.Series(grp).value_counts().rename("n_rows")).reindex(order)
+int_by_sub.loc["all"] = list(pd.DataFrame(cols).mean()) + [len(grp)]
+int_by_sub.to_csv(cfg.output_path("tables") / "shap_interaction_by_subregion.csv")
+int_by_sub.round(4)
 """),
         code("""
 # Dependence plot: SHAP of soil-moisture percentile coloured by 850 hPa temperature.
@@ -1190,6 +1277,7 @@ elev = sub.groupby("cell_id").elevation.first().reindex(regimes.cell_id).reset_i
 regime_table = regime_dominance_test(regimes, elevation=elev)
 print("Driver regimes (dominant feature & mean elevation):")
 print(regime_table.round(1).to_string(index=False))
+regime_table.to_csv(cfg.output_path("tables") / "driver_regime_elevation.csv", index=False)
 """),
         code("""
 # Test 4: SHAP-as-leakage diagnostic — naive-CV vs spatially-blocked, with the SAME
@@ -1213,16 +1301,15 @@ for k,v in diag.items(): print(f"  {k}: {v}")
 # Figure 10: physical-validation panel.
 fig, axes = plt.subplots(1, 3, figsize=(14, 4.2))
 axes[0].bar(seasonal.season, seasonal.interaction_strength, color="#55A868")
-axes[0].set_title(f"(a) {a}×{b} interaction by season"); axes[0].set_ylabel("|interaction SHAP|")
+axes[0].set_title("(a) Soil-moisture percentile × 850 hPa\\ntemperature interaction by season"); axes[0].set_ylabel("mean |interaction SHAP|")
 order=np.argsort(X[:, feat_cols.index(ridge['feature'])])
 axes[1].scatter(X[order, feat_cols.index(ridge['feature'])], sv[order, feat_cols.index(ridge['feature'])],
-                s=8, color="#4C72B0"); axes[1].axhline(0,color="0.4",lw=0.8)
-axes[1].set_title("(b) Ridging: z500 anomaly SHAP"); axes[1].set_xlabel("z500 anomaly"); axes[1].set_ylabel("SHAP")
+                s=14, color="#4C72B0", alpha=0.7, linewidths=0); axes[1].axhline(0,color="0.4",lw=0.8)
+axes[1].set_title("(b) Ridging: SHAP of the 500 hPa\\nheight anomaly"); axes[1].set_xlabel("500 hPa height anomaly (standardized)"); axes[1].set_ylabel("SHAP")
 axes[2].bar(["naive-CV","spatial-block"], [diag["naive_positional_share"], diag["spatial_positional_share"]],
             color=["#d62728","#1f77b4"])
 axes[2].set_title("(c) Positional-feature reliance\\n(both models retain lat/lon)")
 axes[2].set_ylabel("share of |SHAP| on positional features")
-fig.suptitle("Figure 10 · Physical validation", y=1.0, fontsize=13)
 fig.tight_layout(); save_figure(fig, "fig10_physical_validation", cfg); print("saved Figure 10")
 """),
         md("Physics validated. Proceed to **16 · Sensitivity & figure assembly**."),
@@ -1384,10 +1471,130 @@ and the persistence baseline on the common evaluation block; conformal coverage
     return "16_sensitivity_and_figure_assembly.ipynb", cells
 
 
+def nb17():
+    cells = [
+        md("""
+# 17 · Event duration — Tables S14 and S15
+
+The target is the **onset** of a compound dry–hot spell; this notebook characterises
+what happens after onset. It (i) measures the duration of every compound spell in
+the record and tabulates the distribution by sub-region, season and period
+(Table S14), and (ii) asks whether the onset forecasts discriminate better for
+onsets that go on to become long events than for short ones, by stratifying the
+held-out positives of the common evaluation block by the eventual duration of the
+spell they announce (Table S15). No model is refitted: the analysis reads the
+target fields and the stored out-of-fold predictions.
+        """),
+        setup_cell(),
+        code("""
+from caucasus_cdhw.data.zarr_store import open_store
+from caucasus_cdhw.targets import compound, onset
+ds = open_store(cfg)
+if cfg.data.mode == "synthetic":
+    ds = ds.load()
+land = ds.land_mask.values.astype(bool)
+comps = compound.build_components(ds, cfg)
+spell = onset.compound_spells(comps["compound_day"], cfg).values.astype(bool)
+ons = onset.onset_days(comps["compound_day"], cfg).values.astype(bool)
+T = spell.shape[0]
+# Remaining run length (including the current day) for every spell day; at an onset
+# day this is the full duration of the spell.
+remain = np.zeros(spell.shape, dtype=np.int16)
+remain[-1] = spell[-1]
+for t in range(T - 2, -1, -1):
+    remain[t] = (remain[t + 1] + 1) * spell[t]
+dur_at_onset = np.where(ons & land[None], remain, 0).astype(np.int16)
+# Duration of the first onset strictly after day t (0 if none): the event that a
+# positive label at base day t announces.
+next_dur = np.zeros(spell.shape, dtype=np.int16)
+for t in range(T - 2, -1, -1):
+    next_dur[t] = np.where(dur_at_onset[t + 1] > 0, dur_at_onset[t + 1], next_dur[t + 1])
+print("onsets:", int((dur_at_onset > 0).sum()), "| min duration:", int(dur_at_onset[dur_at_onset > 0].min()),
+      "| spell_min_length:", int(cfg.target.spell_min_length))
+"""),
+        code("""
+# Table S14: duration distribution of compound spells.
+time = pd.DatetimeIndex(ds.time.values)
+ti, yi, xi = np.nonzero(dur_at_onset)
+names = list(cfg.subregions.names)
+ev = pd.DataFrame({"duration": dur_at_onset[ti, yi, xi].astype(int),
+                   "month": time.month[ti], "year": time.year[ti],
+                   "subregion_id": ds.subregion_id.values[yi, xi].astype(int)})
+ev = ev[ev.subregion_id >= 0].copy()
+ev["subregion"] = ev.subregion_id.map(dict(enumerate(names)))
+ev["season"] = ev.month.map({12:"DJF",1:"DJF",2:"DJF",3:"MAM",4:"MAM",5:"MAM",
+                             6:"JJA",7:"JJA",8:"JJA",9:"SON",10:"SON",11:"SON"})
+recent0 = int(ev.year.max()) - 9
+ev["period"] = np.where(ev.year >= recent0, f"{recent0}-{int(ev.year.max())}", f"{int(ev.year.min())}-{recent0-1}")
+CLASSES = [("3-4 d", 3, 4), ("5-7 d", 5, 7), ("8-14 d", 8, 14), (">=15 d", 15, 10**6)]
+def summarize(g):
+    d = g.duration.to_numpy()
+    out = {"n_events": len(d), "mean_d": d.mean(), "median_d": np.median(d),
+           "p90_d": np.percentile(d, 90), "max_d": d.max()}
+    for lab, lo, hi in CLASSES:
+        out[f"share_{lab}"] = float(((d >= lo) & (d <= hi)).mean())
+    return pd.Series(out)
+rows = [summarize(ev).rename("All").to_frame().T.assign(by="all")]
+for col, order in [("subregion", names), ("season", ["DJF","MAM","JJA","SON"]),
+                   ("period", sorted(ev.period.unique()))]:
+    t = ev.groupby(col).apply(summarize).reindex(order)
+    rows.append(t.assign(by=col))
+dur_table = pd.concat(rows).rename_axis("group").reset_index()
+dur_table.to_csv(cfg.output_path("tables") / "table_s14_event_duration.csv", index=False)
+print("saved Table S14"); dur_table.round(3)
+"""),
+        code("""
+# Table S15: does the onset forecast discriminate better for onsets that become long
+# events? Out-of-fold predictions on the common evaluation block (the recent
+# year-block held out by the combined scheme), stacking ensemble and persistence.
+from sklearn.metrics import roc_auc_score
+cols = ["time","year","lat","lon","y_true","scheme","lead","model","y_prob","y_prob_iso"]
+pr = pd.read_parquet(cfg.output_path("predictions") / "predictions.parquet", columns=cols,
+                     filters=[("scheme", "in", ["spatial", "combined"]),
+                              ("model", "in", ["stack", "persistence"])])
+block_years = np.sort(pr.loc[pr.scheme == "combined", "year"].unique())
+pr = pr[pr.year.isin(block_years)].reset_index(drop=True)
+print("common evaluation block: %d-%d | rows: %d" % (block_years.min(), block_years.max(), len(pr)))
+it = pd.Index(time).get_indexer(pd.DatetimeIndex(pr.time).floor("D"))
+iy = pd.Index(np.round(ds.lat.values.astype("float64"), 2)).get_indexer(np.round(pr.lat.to_numpy(dtype="float64"), 2))
+ix = pd.Index(np.round(ds.lon.values.astype("float64"), 2)).get_indexer(np.round(pr.lon.to_numpy(dtype="float64"), 2))
+assert (it >= 0).all() and (iy >= 0).all() and (ix >= 0).all(), "prediction rows not on the analysis grid"
+pr["event_duration"] = next_dur[it, iy, ix]
+pr["p"] = pr.y_prob_iso.fillna(pr.y_prob)
+pos = pr.y_true == 1
+print("positives with a matched following onset: %.4f" % float((pr.event_duration[pos] > 0).mean()))
+rows = []
+for (scheme, lead, model), g in pr.groupby(["scheme", "lead", "model"]):
+    neg = g[g.y_true == 0]
+    thr = float(np.quantile(neg.p, 0.90))            # threshold giving a 10% false-alarm rate
+    for lab, lo, hi in [("all onsets", 3, 10**6)] + CLASSES:
+        gp = g[(g.y_true == 1) & (g.event_duration >= lo) & (g.event_duration <= hi)]
+        if len(gp) < 50:
+            continue
+        y = np.r_[np.ones(len(gp)), np.zeros(len(neg))]
+        p = np.r_[gp.p.to_numpy(), neg.p.to_numpy()]
+        rows.append({"scheme": scheme, "lead": lead, "model": model, "duration_class": lab,
+                     "n_onset_rows": len(gp), "n_non_onset_rows": len(neg),
+                     "mean_prob_onset": gp.p.mean(), "mean_prob_non_onset": neg.p.mean(),
+                     "roc_auc_vs_non_onset": roc_auc_score(y, p),
+                     "hit_rate_at_10pct_false_alarm": float((gp.p > thr).mean())})
+skill_dur = pd.DataFrame(rows)
+skill_dur.to_csv(cfg.output_path("tables") / "table_s15_skill_by_duration.csv", index=False)
+print("saved Table S15")
+skill_dur[skill_dur.model == "stack"].round(3)
+"""),
+        code("""
+skill_dur[skill_dur.model == "persistence"].round(3)
+"""),
+        md("Duration analysis done."),
+    ]
+    return "17_event_duration.ipynb", cells
+
+
 def main():
     NB_DIR.mkdir(parents=True, exist_ok=True)
     builders = [nb00, nb01, nb02, nb03, nb04, nb05, nb06, nb07, nb08,
-                nb09, nb10, nb11, nb12, nb13, nb14, nb15, nb16]
+                nb09, nb10, nb11, nb12, nb13, nb14, nb15, nb16, nb17]
     for b in builders:
         fname, cells = b()
         path = write_notebook(fname, cells)
