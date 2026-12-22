@@ -60,19 +60,20 @@ def test_deterministic_baselines_are_seed_invariant(multi_seed_predictions):
     # The DETERMINISTIC pieces of the pipeline (fold assignment for non-random
     # schemes and the test rows themselves) must not shift with seed — otherwise
     # per-seed skill differences would confound seed variance with test-sample
-    # variance. Baselines' *fitted* predictions may differ across seeds because
-    # negative subsampling of the training rows is seed-controlled; that's the
-    # whole point of the robustness check.
+    # variance. The baselines' *fitted* predictions must not shift either: they
+    # are fitted on the natural (unsubsampled) training rows, so the seed-controlled
+    # negative subsampling never reaches them.
     key = ["fold", "cell_id", "time"]
     for model in ("climatology", "persistence"):
         sub = preds[preds["model"] == model]
-        a = sub[sub["seed"] == 123].set_index(key)["y_true"]
-        b = sub[sub["seed"] == 987].set_index(key)["y_true"]
-        common = a.index.intersection(b.index)
-        assert len(common) == len(a) == len(b), \
-            f"{model}: test rows differ across seeds (leaks into seed variance)"
-        np.testing.assert_array_equal(a.loc[common].to_numpy(),
-                                      b.loc[common].to_numpy())
+        for col in ("y_true", "y_prob"):
+            a = sub[sub["seed"] == 123].set_index(key)[col]
+            b = sub[sub["seed"] == 987].set_index(key)[col]
+            common = a.index.intersection(b.index)
+            assert len(common) == len(a) == len(b), \
+                f"{model}: test rows differ across seeds (leaks into seed variance)"
+            np.testing.assert_array_equal(a.loc[common].to_numpy(),
+                                          b.loc[common].to_numpy())
 
 
 def test_multi_seed_summary_columns(multi_seed_predictions):

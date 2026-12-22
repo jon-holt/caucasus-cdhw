@@ -2,16 +2,25 @@
 
 For each CV fold the training pipeline:
 
-1. subsamples negatives on the *training* rows only (Section 7.5) and caps the row
-   count for tractable compute;
-2. carves a held-out calibration slice from the training fold (Section 9);
-3. fits each learner on the calibration-core, predicts the test fold (raw probs),
-   and fits isotonic + sigmoid calibrators on the calibration slice;
+1. carves a held-out calibration slice from the training fold at its *natural*
+   onset rate (Section 9), before any subsampling;
+2. subsamples negatives on the remaining *core* training rows only (Section 7.5)
+   and caps the row count for tractable compute;
+3. fits each learner on the subsampled core, predicts the test fold (raw probs),
+   and fits isotonic + sigmoid calibrators on the natural-prevalence slice;
 4. records, per test row, the true label, raw and calibrated probabilities, the
    stack's base-learner probabilities (for ensemble spread) and metadata.
 
 The mandatory baselines (climatology, persistence) are fit on the full training
-fold and predicted on the test fold alongside the learners.
+fold *before* negative subsampling and predicted on the test fold alongside the
+learners.
+
+Why the order matters: negative subsampling raises the onset rate of the rows a
+learner sees to 1 / (1 + ratio), about 0.17 at the default 5:1, against a few
+per cent in the record. A climatology or a calibrator fitted on those rows
+forecasts at the subsampled rate, not the rate of the test fold, which biases
+the Brier skill score reference and every calibrated probability. Baselines and
+calibrators must therefore only ever see natural-prevalence rows.
 """
 
 from __future__ import annotations
@@ -51,7 +60,12 @@ def _cap_rows(df: pd.DataFrame, label_col: str, cap: int, seed: int) -> pd.DataF
 def prepare_fold(df: pd.DataFrame, fold: Fold, label_col: str, feat_cols: list[str],
                  cfg: Config, seed: int | None = None) -> tuple[pd.DataFrame, pd.DataFrame, list[str]]:
     """Return (train_df, test_df, fold_feature_cols) with subsampling, row cap and
-    the spatial positional-feature drop applied."""
+    the spatial positional-feature drop applied.
+
+    ``train_df`` here is negative-subsampled, so it is suitable for fitting a
+    learner but NOT for fitting a baseline or a calibrator, and not for estimating
+    an onset rate. :func:`run_fold` does not use it; it works from the natural
+    rows via :func:`split_core_calibration`."""
     train_df = df.iloc[fold.train_idx]
     test_df = df.iloc[fold.test_idx]
     resolved_seed = int(cfg.project.random_seed) if seed is None else int(seed)
@@ -61,23 +75,85 @@ def prepare_fold(df: pd.DataFrame, fold: Fold, label_col: str, feat_cols: list[s
     # NOTE: the test cap uses the base config seed so the same test rows are scored
     # across every multi-seed replicate — otherwise per-seed skill differences
     # would confound seed variance with test-sample variance.
-    cap = int(cfg.cv.get("test_sample_cap", 0) or 0)
-    if cap and len(test_df) > cap:
-        test_df = test_df.sample(n=cap, random_state=int(cfg.project.random_seed))
+    test_df = _cap_test_rows(test_df, cfg)
     fold_feats = [c for c in feat_cols if c not in set(fold.drop_features)]
     return train_df, test_df, fold_feats
 
 
-def _fit_predict_learner(name, train_df, test_df, feat_cols, label_col, cfg,
-                         seed: int | None = None):
-    """Fit one learner with an in-fold calibration split; return prob dict."""
+_DEFAULT_CALIBRATION_MAX_ROWS = 400_000
+
+
+def _cap_test_rows(test_df: pd.DataFrame, cfg: Config) -> pd.DataFrame:
+    """Random (unbiased) test-row cap, seeded by the base config seed (see
+    :func:`prepare_fold` for why the seed is not the replicate seed)."""
+    cap = int(cfg.cv.get("test_sample_cap", 0) or 0)
+    if cap and len(test_df) > cap:
+        test_df = test_df.sample(n=cap, random_state=int(cfg.project.random_seed))
+    return test_df
+
+
+def split_core_calibration(train_df: pd.DataFrame, label_col: str, cfg: Config,
+                           seed: int | None = None) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Split a *natural-prevalence* training fold into (core, calibration).
+
+    The calibration slice is drawn first, stratified on the label, so it keeps the
+    natural onset rate of the training fold; it is never subsampled. Its size is
+    ``cv.calibration_fraction`` of the fold, bounded by the optional
+    ``cv.calibration_max_rows`` (default 400,000; 0 disables the bound).
+
+    Only the remaining core rows then have their negatives subsampled to
+    ``cv.negative_to_positive_ratio`` (the same rule as
+    :func:`splitters.subsample_negatives`) and are capped, class-proportionally,
+    at ``models.max_train_rows * (1 - calibration_fraction)``, which is the core
+    size the learners were given when the slice was carved after subsampling.
+
+    Row selection is done on positions so that only the two returned frames are
+    materialised.
+    """
     resolved_seed = int(cfg.project.random_seed) if seed is None else int(seed)
+    rng = np.random.default_rng(resolved_seed)
     y = train_df[label_col].to_numpy()
-    stratify = y if len(np.unique(y)) > 1 else None
-    core, calib = train_test_split(
-        train_df, test_size=float(cfg.cv.calibration_fraction),
-        random_state=resolved_seed, stratify=stratify,
+    n = len(y)
+    frac = float(cfg.cv.calibration_fraction)
+
+    n_calib = max(1, int(round(frac * n)))
+    calib_cap = int(cfg.cv.get("calibration_max_rows", _DEFAULT_CALIBRATION_MAX_ROWS) or 0)
+    if calib_cap:
+        n_calib = min(n_calib, calib_cap)
+    _, counts = np.unique(y, return_counts=True)
+    stratify = y if (len(counts) > 1 and counts.min() >= 2 and n_calib >= len(counts)) else None
+    core_idx, calib_idx = train_test_split(
+        np.arange(n), test_size=n_calib, random_state=resolved_seed, stratify=stratify,
     )
+
+    # Negative subsampling on the core only.
+    y_core = y[core_idx]
+    pos_idx = core_idx[y_core == 1]
+    neg_idx = core_idx[y_core == 0]
+    n_keep = min(len(neg_idx), int(len(pos_idx) * float(cfg.cv.negative_to_positive_ratio)))
+    if n_keep < len(neg_idx) and len(pos_idx) > 0:
+        neg_idx = rng.choice(neg_idx, size=n_keep, replace=False)
+
+    # Class-proportional row cap on the core.
+    core_cap = max(1, int(int(cfg.models.max_train_rows) * (1.0 - frac)))
+    n_core = len(pos_idx) + len(neg_idx)
+    if n_core > core_cap:
+        keep = core_cap / n_core
+        pos_idx = rng.choice(pos_idx, size=int(round(len(pos_idx) * keep)), replace=False)
+        neg_idx = rng.choice(neg_idx, size=int(round(len(neg_idx) * keep)), replace=False)
+
+    core_idx = rng.permutation(np.concatenate([pos_idx, neg_idx]))
+    core = train_df.iloc[core_idx].reset_index(drop=True)
+    calib = train_df.iloc[np.sort(calib_idx)].reset_index(drop=True)
+    return core, calib
+
+
+def _fit_predict_learner(name, core, calib, test_df, feat_cols, label_col, cfg,
+                         seed: int | None = None):
+    """Fit one learner on the subsampled ``core`` rows, calibrate it on the
+    natural-prevalence ``calib`` slice (see :func:`split_core_calibration`), and
+    return the dict of test-fold probabilities."""
+    resolved_seed = int(cfg.project.random_seed) if seed is None else int(seed)
     estimator = learners.make(name, cfg, seed=resolved_seed)
     estimator.fit(core[feat_cols].to_numpy(), core[label_col].to_numpy())
 
@@ -104,12 +180,19 @@ def _fit_predict_learner(name, train_df, test_df, feat_cols, label_col, cfg,
 
 def run_fold(df, fold, lead, label_col, feat_cols, model_names, cfg,
              seed: int | None = None) -> pd.DataFrame:
-    """Train every model on one fold and return a tidy predictions table."""
-    train_df, test_df, fold_feats = prepare_fold(df, fold, label_col, feat_cols, cfg,
-                                                 seed=seed)
+    """Train every model on one fold and return a tidy predictions table.
+
+    Baselines are fitted on the natural (unsubsampled) training rows; learners are
+    fitted on the negative-subsampled core and calibrated on a natural-prevalence
+    slice. See the module docstring."""
+    train_df = df.iloc[fold.train_idx]          # natural prevalence: never subsampled
+    test_df = _cap_test_rows(df.iloc[fold.test_idx], cfg)
+    fold_feats = [c for c in feat_cols if c not in set(fold.drop_features)]
     n_pos = int(test_df[label_col].sum())
-    logger.info("  fold %-22s train=%d test=%d test_pos=%d feats=%d",
-                fold.name, len(train_df), len(test_df), n_pos, len(fold_feats))
+    logger.info("  fold %-22s train=%d (onset rate %.4f) test=%d test_pos=%d feats=%d",
+                fold.name, len(train_df), float(train_df[label_col].mean()),
+                len(test_df), n_pos, len(fold_feats))
+    core = calib = None                         # built once, on first learner
 
     base = {c: test_df[c].to_numpy() for c in _META_OUT if c in test_df}
     base["y_true"] = test_df[label_col].to_numpy()
@@ -132,7 +215,12 @@ def run_fold(df, fold, lead, label_col, feat_cols, model_names, cfg,
                                name, fold.name)
                 continue
             try:
-                probs, _ = _fit_predict_learner(name, train_df, test_df, fold_feats,
+                if core is None:
+                    core, calib = split_core_calibration(train_df, label_col, cfg, seed=seed)
+                    logger.info("    core=%d (onset rate %.4f) calib=%d (onset rate %.4f)",
+                                len(core), float(core[label_col].mean()),
+                                len(calib), float(calib[label_col].mean()))
+                probs, _ = _fit_predict_learner(name, core, calib, test_df, fold_feats,
                                                 label_col, cfg, seed=seed)
             except Exception as exc:  # pragma: no cover - keep the matrix running
                 logger.warning("  model %s failed on %s: %s", name, fold.name, exc)

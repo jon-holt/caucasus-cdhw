@@ -40,7 +40,9 @@ def skill_vs_scheme(boot_table: pd.DataFrame, model: str = "stack", metric: str 
     ax.set_xlabel("Lead time")
     ax.set_ylabel("Brier skill score (BSS)" if metric == "bss" else metric.upper().replace("_", " "))
     ax.set_title("Brier skill score by cross-validation scheme (95% block-bootstrap CI)")
-    ax.legend(title="CV scheme", ncol=2, fontsize=8)
+    # Legend below the axes so that it cannot cover the bars or their intervals.
+    ax.legend(title="CV scheme", ncol=len(schemes), fontsize=8, loc="upper center",
+              bbox_to_anchor=(0.5, -0.16), frameon=False)
     fig.tight_layout()
     return fig
 
